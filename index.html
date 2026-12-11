@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy"
+        content="default-src 'self'; img-src 'self' data: https:; style-src 'self' 'unsafe-inline'; script-src 'self'">
+  <title>RmyatoLauncher</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div class="app">
+  <header class="titlebar">
+    <div class="logo">RMYATO <span>LAUNCHER</span></div>
+    <div class="win-btns">
+      <button id="btn-min" class="win-btn">—</button>
+      <button id="btn-close" class="win-btn close">✕</button>
+    </div>
+  </header>
+
+  <div class="body">
+    <nav class="sidebar">
+      <button class="nav active" data-page="play">Игра</button>
+      <button class="nav" data-page="mods">Моды</button>
+      <button class="nav" data-page="logs">Логи</button>
+      <button class="nav" data-page="settings">Настройки</button>
+      <div class="grow"></div>
+      <button class="ghost" id="btn-folder">Папка сборки</button>
+    </nav>
+
+    <main>
+      <!-- ИГРА -->
+      <section class="page active" id="page-play">
+        <div class="card skin-card">
+          <canvas id="skin-canvas"></canvas>
+          <div id="skin-name" class="muted"></div>
+        </div>
+
+        <div class="card play-card">
+          <label>Сборка</label>
+          <div class="row">
+            <select id="profile-select"></select>
+            <button id="btn-new" class="ghost" title="Создать сборку">+</button>
+            <button id="btn-del" class="danger" title="Удалить сборку">✕</button>
+          </div>
+          <div id="profile-info" class="muted"></div>
+
+          <div id="new-profile" class="new-profile hidden">
+            <input id="new-name" placeholder="Название сборки">
+            <div class="row">
+              <select id="new-version"></select>
+              <select id="new-loader">
+                <option>Vanilla</option>
+                <option selected>Fabric</option>
+                <option>Forge</option>
+              </select>
+            </div>
+            <button id="btn-create" class="accent">Создать</button>
+          </div>
+
+          <label>Аккаунт</label>
+          <div id="account-info" class="muted"></div>
+
+          <div id="status" class="status">Готов к игре</div>
+          <div class="progress"><div id="bar"></div></div>
+
+          <button id="btn-play" class="play">ИГРАТЬ</button>
+        </div>
+      </section>
+
+      <!-- МОДЫ -->
+      <section class="page" id="page-mods">
+        <div class="tabs">
+          <button class="tab active" data-tab="catalog">Каталог Modrinth</button>
+          <button class="tab" data-tab="local">Моды сборки</button>
+        </div>
+
+        <div class="tab-body" id="tab-catalog">
+          <div class="row">
+            <input id="mod-search" placeholder="Поиск мода...">
+            <button id="btn-mod-search" class="accent">Найти</button>
+          </div>
+          <div id="mod-list" class="list"></div>
+          <div class="row">
+            <button id="btn-mod-dl" class="accent grow">Скачать в текущую сборку</button>
+          </div>
+          <div id="mods-msg" class="muted"></div>
+        </div>
+
+        <div class="tab-body hidden" id="tab-local">
+          <div id="local-list" class="list"></div>
+          <div class="row">
+            <button id="btn-mod-del" class="danger grow">Удалить выбранный</button>
+            <button id="btn-mod-open" class="ghost grow">Открыть папку модов</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- ЛОГИ -->
+      <section class="page" id="page-logs">
+        <div class="row">
+          <div class="section-title">Консоль игры</div>
+          <button id="btn-log-clear" class="ghost">Очистить</button>
+        </div>
+        <pre id="log" class="log"></pre>
+      </section>
+
+      <!-- НАСТРОЙКИ -->
+      <section class="page" id="page-settings">
+        <div class="section-title">Общие настройки</div>
+        <div class="grid">
+          <label>ОЗУ (ГБ)</label>
+          <input id="set-ram" type="number" min="2" max="64">
+          <label>Ширина окна</label>
+          <input id="set-width" type="number" min="800" max="3840">
+          <label>Высота окна</label>
+          <input id="set-height" type="number" min="600" max="2160">
+          <label>Ник (оффлайн)</label>
+          <input id="set-nick">
+          <label>Путь к Java</label>
+          <input id="set-java" placeholder="Пусто = определить и скачать автоматически">
+        </div>
+        <button id="btn-save-settings" class="accent">Сохранить настройки</button>
+
+        <div class="section-title">Ely.by</div>
+        <div id="ely-state" class="muted"></div>
+        <div id="ely-form" class="grid">
+          <label>Логин</label>
+          <input id="ely-login" autocomplete="username">
+          <label>Пароль</label>
+          <input id="ely-pass" type="password" autocomplete="current-password">
+        </div>
+        <div class="row">
+          <button id="btn-ely-login" class="accent grow">Войти через Ely.by</button>
+          <button id="btn-ely-logout" class="danger grow">Выйти</button>
+        </div>
+        <div id="settings-msg" class="muted"></div>
+      </section>
+    </main>
+  </div>
+</div>
+
+<script src="node_modules/skinview3d/bundles/skinview3d.bundle.js"></script>
+<script src="renderer.js"></script>
+</body>
+</html>

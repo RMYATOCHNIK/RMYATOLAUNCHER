@@ -1,0 +1,30 @@
+{
+  "name": "rmyatolauncher",
+  "version": "2.0.0",
+  "description": "RmyatoLauncher - Minecraft launcher with Ely.by support",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --win"
+  },
+  "dependencies": {
+    "adm-zip": "^0.5.16",
+    "minecraft-launcher-core": "^3.17.0",
+    "skinview3d": "^3.0.0"
+  },
+  "devDependencies": {
+    "electron": "^31.0.0",
+    "electron-builder": "^24.13.3"
+  },
+  "build": {
+    "appId": "ru.rmyatolauncher",
+    "productName": "RmyatoLauncher",
+    "directories": {
+      "output": "dist"
+    },
+    "win": {
+      "target": ["nsis", "portable"],
+      "icon": "rmyatolauncher.ico"
+    }
+  }
+}
