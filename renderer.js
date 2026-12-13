@@ -30,6 +30,7 @@ let modLoading = false;
 let modEnd = false;
 let modQuery = '';
 const MOD_PAGE = 20;
+let contentType = 'mod';
 
 function esc(s) {
   return String(s ?? '').replace(/[&<>"']/g, (c) => ({
@@ -103,8 +104,8 @@ async function loadSkin(name) {
   $('#skin-name').textContent = name;
   if (!viewer) return;
   const url = await api.invoke('skin:get', name);
-  // null => стандартный скин Steve/Alex
-  await viewer.loadSkin(url);
+  // Скина нет (или аккаунта нет) => показываем noneskin.png из папки лаунчера.
+  await viewer.loadSkin(url || 'noneskin.png');
 }
 
 // ---------------------------------------------------------------- profiles
@@ -125,6 +126,14 @@ function renderProfiles() {
 function updateProfileInfo() {
   const p = current();
   $('#profile-info').textContent = `Minecraft ${p.version} · ${p.loader}`;
+  refreshProfileIcon();
+}
+
+async function refreshProfileIcon() {
+  const img = $('#profile-icon');
+  const src = await api.invoke('profile:getIcon', profiles.active);
+  img.src = src || '';
+  img.classList.toggle('hidden', !src);
 }
 
 async function saveProfiles() {
@@ -186,6 +195,50 @@ function setupProfileControls() {
     renderProfiles();
   };
 
+  $('#btn-icon').onclick = async () => {
+    setStatus('Выбор иконки...');
+    try {
+      const changed = await api.invoke('profile:setIcon', profiles.active);
+      if (changed) {
+        await refreshProfileIcon();
+        setStatus('Иконка сохранена');
+      } else {
+        setStatus('Выбор иконки отменён');
+      }
+    } catch (e) {
+      setStatus(`Ошибка иконки: ${e.message}`);
+    }
+  };
+
+  $('#btn-export').onclick = async () => {
+    setStatus('Экспорт...');
+    try {
+      const file = await api.invoke('profile:export', profiles.active);
+      setStatus(file ? `Сборка экспортирована: ${file}` : 'Экспорт отменён');
+    } catch (e) {
+      setStatus(`Ошибка экспорта: ${e.message}`);
+    }
+  };
+
+  $('#btn-import').onclick = async () => {
+    setStatus('Импорт...');
+    try {
+      const imported = await api.invoke('profile:import');
+      if (imported) {
+        profiles = imported;
+        renderProfiles();
+        loadMods(true);
+        setStatus('Сборка импортирована');
+      } else {
+        setStatus('Импорт отменён');
+      }
+    } catch (e) {
+      setStatus(`Ошибка импорта: ${e.message}`);
+    }
+  };
+
+  $('#btn-import-form').onclick = () => $('#btn-import').click();
+
   $('#btn-play').onclick = async () => {
     $('#btn-play').disabled = true;
     setStatus('Запуск...');
@@ -204,7 +257,14 @@ function refreshAccount() {
   const a = settings.account;
   $('#account-info').textContent = a ? `Ely.by: ${a.name}` : `Оффлайн: ${settings.offlineName}`;
   $('#ely-state').textContent = a ? `Вход выполнен: ${a.name}` : 'Не авторизован';
-  loadSkin(a ? a.name : settings.offlineName);
+  $('#btn-open-ely').classList.toggle('hidden', !!a);
+  $('#btn-logout').classList.toggle('hidden', !a);
+  if (a) {
+    loadSkin(a.name);
+  } else {
+    $('#skin-name').textContent = 'Без аккаунта';
+    if (viewer) viewer.loadSkin('noneskin.png');
+  }
 }
 
 function fillSettingsForm() {
@@ -213,6 +273,8 @@ function fillSettingsForm() {
   $('#set-height').value = settings.height;
   $('#set-nick').value = settings.offlineName;
   $('#set-java').value = settings.javaPath || '';
+  $('#set-theme').value = settings.theme || 'purple';
+  $('#set-hotkey').value = settings.hotkey || 'Ctrl+Alt+L';
 }
 
 function setupSettings() {
@@ -225,7 +287,10 @@ function setupSettings() {
       height: Number($('#set-height').value),
       offlineName: $('#set-nick').value.trim() || 'Player',
       javaPath: $('#set-java').value.trim(),
+      theme: $('#set-theme').value,
+      hotkey: $('#set-hotkey').value.trim() || 'Ctrl+Alt+L',
     });
+    applyTheme(settings.theme);
     $('#settings-msg').textContent = 'Настройки сохранены';
     refreshAccount();
   };
@@ -297,6 +362,7 @@ async function loadMods(reset) {
       mc: p.version,
       loader: p.loader,
       offset: modOffset,
+      type: contentType,
     });
     modOffset += hits.length;
     modEnd = hits.length < MOD_PAGE;
@@ -314,7 +380,7 @@ async function loadMods(reset) {
 async function loadLocalMods() {
   const list = $('#local-list');
   list.innerHTML = '';
-  const files = await api.invoke('mods:list', profiles.active);
+  const files = await api.invoke('mods:list', profiles.active, contentType);
   if (!files.length) {
     list.innerHTML = '<div class="muted pad">Модов пока нет</div>';
     return;
@@ -350,6 +416,7 @@ function setupMods() {
         mc: p.version,
         loader: p.loader,
         profileId: profiles.active,
+        type: contentType,
       });
       loadLocalMods();
     } catch (e) {
@@ -361,17 +428,93 @@ function setupMods() {
     const sel = document.querySelector('#local-list .mod-item.selected');
     if (!sel) return;
     if (!confirm(`Удалить ${sel.dataset.file}?`)) return;
-    await api.invoke('mods:delete', profiles.active, sel.dataset.file);
+    await api.invoke('mods:delete', profiles.active, sel.dataset.file, contentType);
     loadLocalMods();
   };
 
   $('#btn-mod-open').onclick = () => api.invoke('shell:openFolder', profiles.active);
+
+  $('#content-type').onchange = (e) => {
+    contentType = e.target.value;
+    loadMods(true);
+    loadLocalMods();
+  };
+
+  $('#btn-map-import').onclick = async () => {
+    try {
+      const name = await api.invoke('maps:import', profiles.active);
+      $('#mods-msg').textContent = name ? `Карта "${name}" импортирована` : '';
+    } catch (e) {
+      $('#mods-msg').textContent = `Ошибка импорта: ${e.message}`;
+    }
+  };
 }
 
 // ---------------------------------------------------------------- logs
 
 function setupLogs() {
   $('#btn-log-clear').onclick = () => { $('#log').textContent = ''; };
+}
+
+// ---------------------------------------------------------------- account UI (главная страница)
+
+function setupAccount() {
+  const modal = $('#ely-modal');
+  const close = () => {
+    modal.classList.add('hidden');
+    $('#modal-pass').value = '';
+  };
+  const open = () => {
+    $('#modal-msg').textContent = '';
+    modal.classList.remove('hidden');
+    $('#modal-login').focus();
+  };
+
+  $('#btn-open-ely').onclick = open;
+  $('#btn-modal-cancel').onclick = close;
+  modal.addEventListener('click', (e) => {
+    if (e.target === modal) close();
+  });
+
+  $('#btn-modal-login').onclick = async () => {
+    const login = $('#modal-login').value.trim();
+    const pass = $('#modal-pass').value;
+    if (!login || !pass) {
+      $('#modal-msg').textContent = 'Введите логин и пароль';
+      return;
+    }
+    $('#modal-msg').textContent = 'Вход...';
+    try {
+      settings.account = await api.invoke('account:ely', login, pass);
+      close();
+      refreshAccount();
+    } catch (e) {
+      $('#modal-msg').textContent = e.message;
+    }
+  };
+
+  $('#btn-logout').onclick = async () => {
+    await api.invoke('account:logout');
+    settings.account = null;
+    refreshAccount();
+  };
+}
+
+// ---------------------------------------------------------------- тема и соглашение
+
+function applyTheme(theme) {
+  document.documentElement.dataset.theme = theme || 'purple';
+}
+
+function setupEula() {
+  if (settings.eulaAccepted) return;
+  const modal = $('#eula-modal');
+  modal.classList.remove('hidden');
+  $('#btn-eula-accept').onclick = async () => {
+    settings = await api.invoke('settings:set', { eulaAccepted: true });
+    modal.classList.add('hidden');
+  };
+  $('#btn-eula-decline').onclick = () => api.invoke('win:close');
 }
 
 // ---------------------------------------------------------------- init
@@ -391,11 +534,14 @@ async function init() {
     return reportError(e);
   }
 
+  applyTheme(settings.theme);
   safe('viewer', initViewer);
   safe('profiles', () => { renderProfiles(); setupProfileControls(); });
   safe('settings', setupSettings);
   safe('mods', setupMods);
   safe('logs', setupLogs);
+  safe('account-ui', setupAccount);
+  safe('eula', setupEula);
 
   try {
     fillVersionSelect(await api.invoke('meta:versions'));

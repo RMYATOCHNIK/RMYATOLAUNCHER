@@ -1,5 +1,6 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
+// Разрешённые каналы. Всё, чего нет в списке, блокируется.
 const INVOKE_CHANNELS = new Set([
   'settings:get', 'settings:set',
   'profiles:get', 'profiles:set',
@@ -8,6 +9,8 @@ const INVOKE_CHANNELS = new Set([
   'game:play',
   'skin:get',
   'mods:search', 'mods:download', 'mods:list', 'mods:delete',
+  'maps:import',
+  'profile:setIcon', 'profile:getIcon', 'profile:export', 'profile:import',
   'shell:openFolder',
   'win:min', 'win:close',
 ]);

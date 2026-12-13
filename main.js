@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, shell, safeStorage } = require('electron');
+const { app, BrowserWindow, ipcMain, shell, safeStorage, dialog, Tray, Menu, globalShortcut } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
@@ -21,6 +21,44 @@ const DEFAULT_VERSIONS = ['1.20.1', '1.12.2', '1.16.5', '1.7.10'];
 
 let win = null;
 let gameRunning = false;
+
+// Application ID из https://discord.com/developers/applications (бесплатно).
+// Пока пусто, статус в Discord не показывается.
+const DISCORD_CLIENT_ID = '1581573536122667040';
+let rpc = null;
+let rpcReady = false;
+
+function startDiscord() {
+  if (!DISCORD_CLIENT_ID) return;
+  try {
+    const RPC = require('discord-rpc');
+    rpc = new RPC.Client({ transport: 'ipc' });
+    rpc.on('ready', () => {
+      rpcReady = true;
+      clearPresence();
+    });
+    rpc.login({ clientId: DISCORD_CLIENT_ID }).catch(() => { rpc = null; });
+  } catch {
+    rpc = null;
+  }
+}
+
+function setPresence(details, state) {
+  if (!rpc || !rpcReady) return;
+  rpc.setActivity({
+    details,
+    state,
+    startTimestamp: new Date(),
+    largeImageKey: 'logo',
+    largeImageText: 'RmyatoLauncher',
+    instance: false,
+  }).catch(() => {});
+}
+
+// Вместо пустого статуса показываем, что лаунчер открыт и игрок в меню.
+function clearPresence() {
+  setPresence('Сидит в главном меню', 'RmyatoLauncher');
+}
 
 // ---------------------------------------------------------------- helpers
 
@@ -84,6 +122,9 @@ function loadSettings() {
     height: 530,
     offlineName: 'RmyatoUser',
     javaPath: '',
+    theme: 'purple',
+    eulaAccepted: false,
+    hotkey: 'Ctrl+Alt+L',
     clientToken: crypto.randomUUID(),
     account: null,
     ...saved,
@@ -199,15 +240,49 @@ async function ensureFabric(mcVersion) {
 
 // Forge: берём рекомендуемую версию, скачиваем installer и ставим клиент.
 // Installer создаёт versions/<id>/<id>.json, дальше запуск как у Fabric.
+// Ищем установленный Forge по номеру сборки. Имена бывают разные:
+// 1.20.1-forge-47.2.0, 1.7.10-Forge10.13.4.1614-1.7.10 и т.д.
+function findInstalledForge(forgeVer) {
+  const versionsDir = path.join(DATA_DIR, 'versions');
+  if (!fs.existsSync(versionsDir)) return null;
+  for (const folder of fs.readdirSync(versionsDir)) {
+    const lower = folder.toLowerCase();
+    if (!lower.includes('forge') || !folder.includes(forgeVer)) continue;
+    if (fs.existsSync(path.join(versionsDir, folder, `${folder}.json`))) return folder;
+  }
+  return null;
+}
+
 async function ensureForge(mcVersion, javaExe) {
-  const promos = await getJson('https://files.minecraftforge.net/net/minecraftforge/forge/promotions_slim.json');
-  const forgeVer = promos[`${mcVersion}-recommended`] || promos[`${mcVersion}-latest`];
+  let forgeVer = null;
+
+  // 1. Рекомендуемая или последняя версия из promotions.
+  try {
+    const promos = await getJson('https://files.minecraftforge.net/net/minecraftforge/forge/promotions_slim.json');
+    forgeVer = promos[`${mcVersion}-recommended`] || promos[`${mcVersion}-latest`] || null;
+  } catch {
+    // promotions недоступен, пробуем Maven ниже
+  }
+
+  // 2. Запасной вариант: все сборки Forge из maven-metadata.xml.
+  if (!forgeVer) {
+    const r = await fetch('https://maven.minecraftforge.net/net/minecraftforge/forge/maven-metadata.xml', { headers: UA });
+    if (r.ok) {
+      const xml = await r.text();
+      const prefix = `${mcVersion}-`;
+      const builds = [...xml.matchAll(/<version>([^<]+)<\/version>/g)]
+        .map((m) => m[1])
+        .filter((v) => v.startsWith(prefix));
+      if (builds.length) forgeVer = builds[builds.length - 1].slice(prefix.length);
+    }
+  }
+
   if (!forgeVer) throw new Error(`Forge для Minecraft ${mcVersion} не найден`);
+  send('game:log', `[FORGE] Выбрана версия ${mcVersion}-${forgeVer}`);
 
   const full = `${mcVersion}-${forgeVer}`;
-  const versionId = `${mcVersion}-forge-${forgeVer}`;
-  const versionFile = path.join(DATA_DIR, 'versions', versionId, `${versionId}.json`);
-  if (fs.existsSync(versionFile)) return versionId;
+  const existing = findInstalledForge(forgeVer);
+  if (existing) return existing;
 
   const installerUrl = `https://maven.minecraftforge.net/net/minecraftforge/forge/${full}/forge-${full}-installer.jar`;
   const r = await fetch(installerUrl, { headers: UA });
@@ -230,8 +305,12 @@ async function ensureForge(mcVersion, javaExe) {
     proc.on('close', (code) => (code === 0 ? resolve() : reject(new Error(`Forge installer завершился с кодом ${code}`))));
   });
 
-  if (!fs.existsSync(versionFile)) throw new Error('Forge установлен, но version json не найден');
-  return versionId;
+  const installed = findInstalledForge(forgeVer);
+  if (!installed) {
+    throw new Error('Forge installer завершился, но версия не появилась в versions/. Смотрите логи [FORGE].');
+  }
+  send('game:log', `[FORGE] Установлено: ${installed}`);
+  return installed;
 }
 
 // ---------------------------------------------------------------- Java
@@ -333,6 +412,7 @@ async function play(profileId) {
   launcher.on('error', (e) => send('game:log', `[ERROR] ${e?.message || e}`));
   launcher.on('close', (code) => {
     gameRunning = false;
+    clearPresence();
     send('game:exit', code);
   });
 
@@ -348,6 +428,7 @@ async function play(profileId) {
   };
 
   gameRunning = true;
+  setPresence(`Играет в Minecraft ${profile.version}`, profile.name);
   send('game:log', `[LAUNCHER] Запуск ${profile.name}...`);
   const proc = await launcher.launch(opts);
   if (!proc) {
@@ -358,10 +439,19 @@ async function play(profileId) {
 
 // ---------------------------------------------------------------- mods
 
-async function searchMods({ query, mc, loader, offset }) {
-  const facets = [['project_type:mod']];
+// Тип контента -> тип проекта на Modrinth и папка в сборке.
+const CONTENT = {
+  mod: { project: 'mod', folder: 'mods', ext: /\.jar$/ },
+  resourcepack: { project: 'resourcepack', folder: 'resourcepacks', ext: /\.zip$/ },
+  shader: { project: 'shader', folder: 'shaderpacks', ext: /\.zip$/ },
+};
+
+async function searchMods({ query, mc, loader, offset, type = 'mod' }) {
+  const facets = [[`project_type:${CONTENT[type].project}`]];
   if (mc) facets.push([`versions:${mc}`]);
-  if (MOD_LOADERS.includes(loader.toLowerCase())) facets.push([`categories:${loader.toLowerCase()}`]);
+  if (type === 'mod' && MOD_LOADERS.includes(loader.toLowerCase())) {
+    facets.push([`categories:${loader.toLowerCase()}`]);
+  }
 
   const url = new URL(`${MODRINTH}/search`);
   url.searchParams.set('query', query || '');
@@ -373,15 +463,15 @@ async function searchMods({ query, mc, loader, offset }) {
   return data.hits;
 }
 
-async function downloadMod({ projectId, mc, loader, profileId }) {
+async function downloadMod({ projectId, mc, loader, profileId, type = 'mod' }) {
   const profile = profiles.list[profileId];
   const l = loader.toLowerCase();
-  if (l === 'vanilla') throw new Error('Для Vanilla моды не поддерживаются. Выберите Forge или Fabric.');
+  if (type === 'mod' && l === 'vanilla') {
+    throw new Error('Для Vanilla моды не поддерживаются. Выберите Forge или Fabric.');
+  }
 
-  const params = new URLSearchParams({
-    game_versions: JSON.stringify([mc]),
-    loaders: JSON.stringify([l]),
-  });
+  const params = new URLSearchParams({ game_versions: JSON.stringify([mc]) });
+  if (type === 'mod') params.set('loaders', JSON.stringify([l]));
   const versions = await getJson(`${MODRINTH}/project/${projectId}/version?${params}`);
   if (!versions.length) throw new Error(`Мод недоступен для Minecraft ${mc} (${l})`);
 
@@ -389,7 +479,7 @@ async function downloadMod({ projectId, mc, loader, profileId }) {
   if (!files.length) throw new Error('Подходящий .jar не найден');
   const target = files.find((f) => f.primary) || files[0];
 
-  const modsDir = path.join(profileDir(profile), 'mods');
+  const modsDir = path.join(profileDir(profile), CONTENT[type].folder);
   fs.mkdirSync(modsDir, { recursive: true });
   const fileName = path.basename(target.filename);
   const dest = path.join(modsDir, fileName);
@@ -402,10 +492,119 @@ async function downloadMod({ projectId, mc, loader, profileId }) {
   return `Мод ${fileName} установлен`;
 }
 
-function listMods(profileId) {
-  const dir = path.join(profileDir(profiles.list[profileId]), 'mods');
+function listMods(profileId, type = 'mod') {
+  const dir = path.join(profileDir(profiles.list[profileId]), CONTENT[type].folder);
   if (!fs.existsSync(dir)) return [];
-  return fs.readdirSync(dir).filter((f) => f.endsWith('.jar')).sort();
+  return fs.readdirSync(dir).filter((f) => CONTENT[type].ext.test(f)).sort();
+}
+
+// Карта из .zip: если внутри один корень с level.dat, распаковываем прямо в saves/.
+async function importMap(profileId) {
+  const res = await dialog.showOpenDialog(win, {
+    title: 'Выберите карту (.zip)',
+    filters: [{ name: 'Карта Minecraft', extensions: ['zip'] }],
+    properties: ['openFile'],
+  });
+  if (res.canceled || !res.filePaths.length) return null;
+
+  const savesDir = path.join(profileDir(profiles.list[profileId]), 'saves');
+  fs.mkdirSync(savesDir, { recursive: true });
+
+  const zip = new AdmZip(res.filePaths[0]);
+  const entries = zip.getEntries();
+  const roots = new Set(entries.map((e) => e.entryName.split('/')[0]));
+  const hasLevel = entries.some((e) => e.entryName.endsWith('level.dat'));
+  const name = path.basename(res.filePaths[0], '.zip');
+
+  const target = roots.size === 1 && hasLevel ? savesDir : path.join(savesDir, name);
+  zip.extractAllTo(target, true);
+  return name;
+}
+
+// ---------------------------------------------------------------- иконка и экспорт сборки
+
+const IMAGE_EXT = /\.(png|jpe?g|webp|ico)$/i;
+
+async function setProfileIcon(profileId) {
+  const res = await dialog.showOpenDialog(win, {
+    title: 'Иконка сборки',
+    filters: [{ name: 'Изображения', extensions: ['png', 'jpg', 'jpeg', 'webp', 'ico'] }],
+    properties: ['openFile'],
+  });
+  if (res.canceled || !res.filePaths.length) return false;
+
+  const dir = profileDir(profiles.list[profileId]);
+  // Удаляем старую иконку, чтобы осталась только одна.
+  for (const f of fs.readdirSync(dir)) {
+    if (/^icon\.(png|jpe?g|webp|ico)$/i.test(f)) fs.rmSync(path.join(dir, f), { force: true });
+  }
+  const ext = path.extname(res.filePaths[0]).toLowerCase();
+  fs.copyFileSync(res.filePaths[0], path.join(dir, `icon${ext}`));
+  return true;
+}
+
+function getProfileIcon(profileId) {
+  const dir = profileDir(profiles.list[profileId]);
+  const custom = fs.readdirSync(dir).find((f) => /^icon\.(png|jpe?g|webp|ico)$/i.test(f));
+  // Если своей иконки нет, берём rmyatolauncher.png из папки лаунчера.
+  const file = custom ? path.join(dir, custom) : path.join(__dirname, 'rmyatolauncher.png');
+  if (!fs.existsSync(file)) return null;
+  const ext = path.extname(file).slice(1).toLowerCase();
+  const mime = ext === 'ico' ? 'image/x-icon' : ext === 'jpg' ? 'image/jpeg' : `image/${ext}`;
+  const b64 = fs.readFileSync(file).toString('base64');
+  return `data:${mime};base64,${b64}`;
+}
+
+async function exportProfile(profileId) {
+  const p = profiles.list[profileId];
+  const res = await dialog.showSaveDialog(win, {
+    title: 'Экспорт сборки',
+    defaultPath: `${p.folder}.zip`,
+    filters: [{ name: 'Сборка', extensions: ['zip'] }],
+  });
+  if (res.canceled || !res.filePath) return null;
+
+  const zip = new AdmZip();
+  zip.addLocalFolder(profileDir(p));
+  // Манифест нужен, чтобы при импорте восстановить имя, версию и загрузчик.
+  zip.addFile('rmyato-profile.json', Buffer.from(
+    JSON.stringify({ name: p.name, version: p.version, loader: p.loader }, null, 2),
+    'utf8'
+  ));
+  zip.writeZip(res.filePath);
+  return res.filePath;
+}
+
+async function importProfile() {
+  const res = await dialog.showOpenDialog(win, {
+    title: 'Импорт сборки',
+    filters: [{ name: 'Сборка', extensions: ['zip'] }],
+    properties: ['openFile'],
+  });
+  if (res.canceled || !res.filePaths.length) return null;
+
+  const zip = new AdmZip(res.filePaths[0]);
+  const manifestEntry = zip.getEntry('rmyato-profile.json');
+  const meta = manifestEntry ? JSON.parse(manifestEntry.getData().toString('utf8')) : {};
+
+  const base = meta.name || path.basename(res.filePaths[0], '.zip');
+  let name = base;
+  for (let i = 2; profiles.list[name]; i++) name = `${base} (${i})`;
+
+  const usedFolders = new Set(Object.values(profiles.list).map((x) => x.folder));
+  const baseFolder = name.replace(/[^\w-]/g, '_').replace(/^_+|_+$/g, '') || 'Build';
+  let folder = baseFolder;
+  for (let i = 2; usedFolders.has(folder); i++) folder = `${baseFolder}_${i}`;
+
+  const profile = { name, version: meta.version || '1.20.1', loader: meta.loader || 'Vanilla', folder };
+  const dir = profileDir(profile);
+  zip.extractAllTo(dir, true);
+  fs.rmSync(path.join(dir, 'rmyato-profile.json'), { force: true });
+
+  profiles.list[name] = profile;
+  profiles.active = name;
+  writeJson(PROFILES_FILE, profiles);
+  return profiles;
 }
 
 // ---------------------------------------------------------------- IPC
@@ -415,6 +614,7 @@ function registerIpc() {
   ipcMain.handle('settings:set', (_, patch) => {
     Object.assign(settings, patch);
     saveSettings();
+    registerHotkey();
     return settings;
   });
 
@@ -447,12 +647,18 @@ function registerIpc() {
 
   ipcMain.handle('mods:search', (_, args) => searchMods(args));
   ipcMain.handle('mods:download', (_, args) => downloadMod(args));
-  ipcMain.handle('mods:list', (_, profileId) => listMods(profileId));
-  ipcMain.handle('mods:delete', (_, profileId, file) => {
-    const p = path.join(profileDir(profiles.list[profileId]), 'mods', path.basename(file));
+  ipcMain.handle('mods:list', (_, profileId, type) => listMods(profileId, type));
+  ipcMain.handle('mods:delete', (_, profileId, file, type = 'mod') => {
+    const p = path.join(profileDir(profiles.list[profileId]), CONTENT[type].folder, path.basename(file));
     fs.rmSync(p, { force: true });
     return true;
   });
+
+  ipcMain.handle('maps:import', (_, profileId) => importMap(profileId));
+  ipcMain.handle('profile:setIcon', (_, id) => setProfileIcon(id));
+  ipcMain.handle('profile:getIcon', (_, id) => getProfileIcon(id));
+  ipcMain.handle('profile:export', (_, id) => exportProfile(id));
+  ipcMain.handle('profile:import', () => importProfile());
 
   ipcMain.handle('shell:openFolder', (_, profileId) => {
     shell.openPath(profileDir(profiles.list[profileId]));
@@ -480,6 +686,62 @@ function createWindow() {
     },
   });
   win.loadFile('index.html');
+
+  win.on('close', (e) => {
+    if (!app.isQuitting) {
+      e.preventDefault();
+      win.hide();
+    }
+  });
+}
+
+// Одна копия лаунчера: два процесса не могут делить один и тот же кеш.
+if (!app.requestSingleInstanceLock()) {
+  app.quit();
+}
+
+// Дисковый кеш GPU не нужен для работы, а на Windows чаще всего даёт "Access denied".
+app.commandLine.appendSwitch('disable-gpu-shader-disk-cache');
+
+app.on('second-instance', () => {
+  if (win && !win.isDestroyed()) {
+    if (win.isMinimized()) win.restore();
+    win.focus();
+  }
+});
+
+// ---------------------------------------------------------------- фон, трей, горячая клавиша
+
+let tray = null;
+
+function showWindow() {
+  if (!win || win.isDestroyed()) {
+    createWindow();
+    return;
+  }
+  if (win.isMinimized()) win.restore();
+  win.show();
+  win.focus();
+}
+
+function setupTray() {
+  tray = new Tray(path.join(__dirname, 'rmyatolauncher.ico'));
+  tray.setToolTip('RmyatoLauncher');
+  tray.setContextMenu(Menu.buildFromTemplate([
+    { label: 'Открыть', click: showWindow },
+    { type: 'separator' },
+    { label: 'Выход', click: () => { app.isQuitting = true; app.quit(); } },
+  ]));
+  tray.on('double-click', showWindow);
+}
+
+function registerHotkey() {
+  globalShortcut.unregisterAll();
+  const ok = globalShortcut.register(settings.hotkey, () => {
+    if (win && win.isVisible() && win.isFocused()) win.hide();
+    else showWindow();
+  });
+  if (!ok) send('game:log', `[HOTKEY] Не удалось назначить ${settings.hotkey} (занята другой программой)`);
 }
 
 app.whenReady().then(() => {
@@ -488,6 +750,9 @@ app.whenReady().then(() => {
   loadProfiles();
   registerIpc();
   createWindow();
+  startDiscord();
+  setupTray();
+  registerHotkey();
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
