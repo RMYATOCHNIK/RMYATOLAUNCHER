@@ -1,0 +1,26 @@
+# Зависимости
+node_modules/
+
+# Результаты сборки установщика
+dist/
+
+# Файлы, которые лаунчер скачивает на компьютере пользователя
+java/
+versions/
+libraries/
+assets/
+profiles/
+*.jar
+*.part
+*.bak
+*.tmp
+
+# Локальные настройки и данные (могут содержать токены)
+settings.json
+profiles.json
+launcher_profiles.json
+
+# Системные файлы
+.DS_Store
+Thumbs.db
+*.log

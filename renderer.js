@@ -125,7 +125,7 @@ function renderProfiles() {
 
 function updateProfileInfo() {
   const p = current();
-  $('#profile-info').textContent = `Minecraft ${p.version} · ${p.loader}`;
+  $('#profile-info').textContent = `Minecraft ${p.version} · ${p.loader} · играно ${formatPlaytime(p.playtime || 0)}`;
   refreshProfileIcon();
 }
 
@@ -275,6 +275,9 @@ function fillSettingsForm() {
   $('#set-java').value = settings.javaPath || '';
   $('#set-theme').value = settings.theme || 'purple';
   $('#set-hotkey').value = settings.hotkey || 'Ctrl+Alt+L';
+  $('#set-autostart').checked = !!settings.autostart;
+  $('#set-startsound').checked = settings.startSound !== false;
+
 }
 
 function setupSettings() {
@@ -289,6 +292,9 @@ function setupSettings() {
       javaPath: $('#set-java').value.trim(),
       theme: $('#set-theme').value,
       hotkey: $('#set-hotkey').value.trim() || 'Ctrl+Alt+L',
+      autostart: $('#set-autostart').checked,
+      startSound: $('#set-startsound').checked,
+
     });
     applyTheme(settings.theme);
     $('#settings-msg').textContent = 'Настройки сохранены';
@@ -506,15 +512,112 @@ function applyTheme(theme) {
   document.documentElement.dataset.theme = theme || 'purple';
 }
 
+// readOnly = true: открыто из настроек, просто читаем, без принятия и выхода.
+function openEula(readOnly) {
+  $('#eula-modal').classList.remove('hidden');
+  $('#btn-eula-accept').classList.toggle('hidden', readOnly);
+  $('#btn-eula-decline').classList.toggle('hidden', readOnly);
+  $('#btn-eula-close').classList.toggle('hidden', !readOnly);
+}
+
 function setupEula() {
-  if (settings.eulaAccepted) return;
   const modal = $('#eula-modal');
-  modal.classList.remove('hidden');
+
   $('#btn-eula-accept').onclick = async () => {
     settings = await api.invoke('settings:set', { eulaAccepted: true });
     modal.classList.add('hidden');
   };
   $('#btn-eula-decline').onclick = () => api.invoke('win:close');
+  $('#btn-eula-close').onclick = () => modal.classList.add('hidden');
+
+  if (!settings.eulaAccepted) openEula(false);
+}
+
+// ---------------------------------------------------------------- статистика и «Что нового»
+
+function formatPlaytime(ms) {
+  const totalMin = Math.floor(ms / 60000);
+  const h = Math.floor(totalMin / 60);
+  const m = totalMin % 60;
+  return h ? `${h} ч ${m} мин` : `${m} мин`;
+}
+
+// Список изменений по версиям. Новую версию добавляйте сюда перед публикацией.
+const CHANGELOG = {
+  '1.8.0': [
+    'Звук при запуске лаунчера',
+    'Автозапуск с Windows и запуск сразу в трей',
+    'Русский язык в Minecraft по умолчанию',
+    'Статистика времени игры для каждой сборки',
+    'Заставка при запуске с проверкой обновлений',
+  ],
+  '1.7.0': [
+    'Автообновление лаунчера',
+    'Статус в Discord: «Сидит в главном меню»',
+    'Темы оформления: фиолетовая, зелёная, синяя',
+    'Пиксельный интерфейс',
+  ],
+};
+
+async function setupNews() {
+  const info = await api.invoke('app:info');
+  const version = info.version;
+  // Показываем только после принятия соглашения и только один раз на версию.
+  if (!settings.eulaAccepted || settings.lastSeenVersion === version) return;
+
+  const items = CHANGELOG[version] || ['Исправления и улучшения'];
+  $('#news-title').textContent = `Что нового в ${version}`;
+  const list = $('#news-list');
+  list.innerHTML = '';
+  for (const text of items) {
+    const li = document.createElement('li');
+    li.textContent = text;
+    list.appendChild(li);
+  }
+  $('#news-modal').classList.remove('hidden');
+
+  $('#btn-news-ok').onclick = async () => {
+    settings = await api.invoke('settings:set', { lastSeenVersion: version });
+    $('#news-modal').classList.add('hidden');
+  };
+}
+
+// ---------------------------------------------------------------- звук запуска
+
+async function playStartSound() {
+  const info = await api.invoke('app:info');
+  if (info.startedHidden || settings.startSound === false) return;
+  await new Audio('start.mp3').play();
+}
+
+// ---------------------------------------------------------------- обновления
+
+function setupUpdates() {
+  const bar = $('#update-bar');
+  const text = $('#update-text');
+  const btn = $('#btn-update');
+
+  api.on('update:status', (s) => {
+    if (s.state === 'available') {
+      bar.classList.remove('hidden');
+      btn.classList.add('hidden');
+      text.textContent = `Найдена версия ${s.version}, загружаем...`;
+    } else if (s.state === 'downloading') {
+      bar.classList.remove('hidden');
+      btn.classList.add('hidden');
+      text.textContent = `Загрузка обновления: ${s.percent}%`;
+    } else if (s.state === 'ready') {
+      bar.classList.remove('hidden');
+      btn.classList.remove('hidden');
+      text.textContent = `Обновление ${s.version} готово к установке`;
+    } else if (s.state === 'error') {
+      // Ошибки обновления не мешают работе: пишем в логи и не показываем полоску.
+      bar.classList.add('hidden');
+      appendLog(`[UPDATE] ${s.message}`);
+    }
+  });
+
+  btn.onclick = () => api.invoke('update:install');
 }
 
 // ---------------------------------------------------------------- init
@@ -542,6 +645,9 @@ async function init() {
   safe('logs', setupLogs);
   safe('account-ui', setupAccount);
   safe('eula', setupEula);
+  safe('updates', setupUpdates);
+  setupNews().catch(reportError);
+  playStartSound().catch((e) => appendLog(`[SOUND] ${e.message}`));
 
   try {
     fillVersionSelect(await api.invoke('meta:versions'));
@@ -558,7 +664,9 @@ async function init() {
     $('#bar').style.width = `${pct}%`;
     setStatus(`${p.type}: ${p.task}/${p.total}`);
   });
-  api.on('game:exit', (code) => {
+  api.on('game:exit', async (code) => {
+    profiles = await api.invoke('profiles:get');
+    updateProfileInfo();
     $('#btn-play').disabled = false;
     $('#bar').style.width = '0%';
     setStatus(`Игра завершена (код ${code})`);

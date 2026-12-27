@@ -13,9 +13,11 @@ const INVOKE_CHANNELS = new Set([
   'profile:setIcon', 'profile:getIcon', 'profile:export', 'profile:import',
   'shell:openFolder',
   'win:min', 'win:close',
+  'update:install',
+  'app:info',
 ]);
 
-const EVENT_CHANNELS = new Set(['game:log', 'game:progress', 'game:exit']);
+const EVENT_CHANNELS = new Set(['game:log', 'game:progress', 'game:exit', 'update:status']);
 
 contextBridge.exposeInMainWorld('rmyato', {
   invoke(channel, ...args) {

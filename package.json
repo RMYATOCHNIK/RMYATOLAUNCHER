@@ -1,16 +1,18 @@
 {
   "name": "rmyatolauncher",
   "productName": "RmyatoLauncher",
-  "version": "2.0.0",
+  "version": "0.1.9",
   "description": "RmyatoLauncher - Minecraft launcher with Ely.by support",
   "main": "main.js",
   "scripts": {
     "start": "electron .",
-    "dist": "electron-builder --win"
+    "dist": "electron-builder --win",
+    "release": "electron-builder --win --publish always"
   },
   "dependencies": {
     "adm-zip": "^0.5.16",
     "discord-rpc": "^4.0.1",
+    "electron-updater": "^6.3.9",
     "minecraft-launcher-core": "^3.17.0",
     "skinview3d": "^3.0.0"
   },
@@ -19,7 +21,7 @@
     "electron-builder": "^24.13.3"
   },
   "build": {
-    "appId": "com.rmyato.launcher",
+    "appId": "com.rmyatochnik.launcher",
     "productName": "RmyatoLauncher",
     "directories": {
       "output": "dist"
@@ -28,6 +30,12 @@
       "**/*",
       "!dist/**"
     ],
+    "publish": {
+      "provider": "github",
+      "owner": "RMYATOCHNIK",
+      "repo": "RMYATOLAUNCHER",
+      "releaseType": "release"
+    },
     "win": {
       "target": "nsis",
       "icon": "rmyatolauncher.ico"
@@ -39,7 +47,8 @@
       "createStartMenuShortcut": true,
       "shortcutName": "RmyatoLauncher",
       "installerIcon": "rmyatolauncher.ico",
-      "uninstallerIcon": "rmyatolauncher.ico"
+      "uninstallerIcon": "rmyatolauncher.ico",
+      "artifactName": "RmyatoLauncher-Setup.exe"
     }
   }
 }

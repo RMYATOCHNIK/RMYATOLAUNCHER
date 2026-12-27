@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy"
+        content="default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'">
+  <title>RmyatoLauncher</title>
+  <style>
+    @font-face {
+      font-family: "LauncherPixel";
+      src: url("launcher.ttf") format("truetype");
+    }
+
+    html, body {
+      margin: 0;
+      height: 100%;
+      background: #0e0e10;
+      color: #f4f4f4;
+      font-family: "LauncherPixel", "Consolas", monospace;
+      overflow: hidden;
+    }
+
+    .box {
+      height: 100%;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 18px;
+      box-shadow: inset 0 0 0 3px #000, inset 0 0 0 6px #5a5a66;
+    }
+
+    img {
+      width: 96px;
+      height: 96px;
+      image-rendering: pixelated;
+    }
+
+    h1 {
+      margin: 0;
+      font-size: 22px;
+      font-weight: normal;
+      color: #8a2be2;
+      text-shadow: 3px 3px 0 #4b1a7a;
+    }
+
+    .track {
+      position: relative;
+      width: 360px;
+      height: 16px;
+      background: #0a0a0c;
+      box-shadow: inset 0 0 0 3px #000;
+      overflow: hidden;
+    }
+
+    #bar {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      left: 0;
+      width: 0;
+      background: #8a2be2;
+      box-shadow: inset 0 -4px 0 #4b1a7a;
+    }
+
+    /* Пока неизвестно, сколько осталось, полоска едет туда-сюда. */
+    #bar.indet {
+      width: 30%;
+      animation: slide 1.2s linear infinite;
+    }
+
+    @keyframes slide {
+      from { left: -30%; }
+      to   { left: 100%; }
+    }
+
+    #text {
+      font-size: 14px;
+      color: #9a9aa8;
+    }
+  </style>
+</head>
+<body>
+  <div class="box">
+    <img src="rmyatolauncher.png" alt="">
+    <h1>RMYATO LAUNCHER</h1>
+    <div class="track"><div id="bar" class="indet"></div></div>
+    <div id="text">Запуск...</div>
+  </div>
+  <script src="splash.js"></script>
+</body>
+</html>

@@ -17,6 +17,11 @@
     </div>
   </header>
 
+  <div id="update-bar" class="update-bar hidden">
+    <span id="update-text"></span>
+    <button id="btn-update" class="accent hidden">Перезапустить и обновить</button>
+  </div>
+
   <div class="body">
     <nav class="sidebar">
       <button class="nav active" data-page="play">Игра</button>
@@ -144,6 +149,9 @@
           <label>Горячая клавиша (показать окно)</label>
           <input id="set-hotkey" placeholder="Ctrl+Alt+L">
         </div>
+        <label class="check"><input type="checkbox" id="set-autostart"> Запускать вместе с Windows (сразу в трей)</label>
+        <label class="check"><input type="checkbox" id="set-startsound"> Звук при запуске (start.mp3)</label>
+        
         <button id="btn-save-settings" class="accent">Сохранить настройки</button>
 
         <div class="section-title">Ely.by</div>
@@ -177,6 +185,17 @@
     <div class="row">
       <button id="btn-eula-decline" class="ghost grow">Выйти</button>
       <button id="btn-eula-accept" class="accent grow">Принимаю</button>
+      <button id="btn-eula-close" class="ghost grow hidden">Закрыть</button>
+    </div>
+  </div>
+</div>
+
+<div id="news-modal" class="modal hidden">
+  <div class="modal-box">
+    <div class="section-title" id="news-title">Что нового</div>
+    <ul id="news-list" class="news-list"></ul>
+    <div class="row">
+      <button id="btn-news-ok" class="accent grow">Ок</button>
     </div>
   </div>
 </div>

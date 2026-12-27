@@ -4,6 +4,7 @@ const fs = require('fs');
 const crypto = require('crypto');
 const { spawn } = require('child_process');
 const AdmZip = require('adm-zip');
+const { autoUpdater } = require('electron-updater');
 const { Client } = require('minecraft-launcher-core');
 
 // Та же папка, что и в Python-версии, чтобы использовать уже скачанные файлы.
@@ -20,7 +21,11 @@ const ELY_SKIN = 'https://skinsystem.ely.by/skins';
 const DEFAULT_VERSIONS = ['1.20.1', '1.12.2', '1.16.5', '1.7.10'];
 
 let win = null;
+let splash = null;
 let gameRunning = false;
+
+// Автозапуск Windows передаёт --hidden: лаунчер стартует в трее, без окна.
+const STARTED_HIDDEN = process.argv.includes('--hidden');
 
 // Application ID из https://discord.com/developers/applications (бесплатно).
 // Пока пусто, статус в Discord не показывается.
@@ -84,6 +89,9 @@ async function getJson(url, init = {}) {
 
 function send(channel, payload) {
   if (win && !win.isDestroyed()) win.webContents.send(channel, payload);
+  if (channel === 'update:status' && splash && !splash.isDestroyed()) {
+    splash.webContents.send(channel, payload);
+  }
 }
 
 function encryptToken(t) {
@@ -125,6 +133,9 @@ function loadSettings() {
     theme: 'purple',
     eulaAccepted: false,
     hotkey: 'Ctrl+Alt+L',
+    autostart: false,
+    startSound: true,
+
     clientToken: crypto.randomUUID(),
     account: null,
     ...saved,
@@ -399,6 +410,7 @@ async function play(profileId) {
   if (profile.loader === 'Fabric') custom = await ensureFabric(profile.version);
   if (profile.loader === 'Forge') custom = await ensureForge(profile.version, javaExe);
   const auth = buildAuth();
+  prepareOptions(profileDir(profile));
 
   const customArgs = [];
   if (settings.account && settings.account.type === 'ely') {
@@ -406,12 +418,18 @@ async function play(profileId) {
     customArgs.push(`-javaagent:${jar}=${ELY_INJECTOR_API}`);
   }
 
+  const startedAt = Date.now();
   const launcher = new Client();
   launcher.on('data', (line) => send('game:log', String(line).trimEnd()));
   launcher.on('progress', (p) => send('game:progress', p));
   launcher.on('error', (e) => send('game:log', `[ERROR] ${e?.message || e}`));
   launcher.on('close', (code) => {
     gameRunning = false;
+    const p = profiles.list[profileId];
+    if (p) {
+      p.playtime = (p.playtime || 0) + (Date.now() - startedAt);
+      writeJson(PROFILES_FILE, profiles);
+    }
     clearPresence();
     send('game:exit', code);
   });
@@ -615,6 +633,7 @@ function registerIpc() {
     Object.assign(settings, patch);
     saveSettings();
     registerHotkey();
+    applyAutostart();
     return settings;
   });
 
@@ -655,6 +674,11 @@ function registerIpc() {
   });
 
   ipcMain.handle('maps:import', (_, profileId) => importMap(profileId));
+  ipcMain.handle('app:info', () => ({ startedHidden: STARTED_HIDDEN, version: app.getVersion() }));
+  ipcMain.handle('update:install', () => {
+    app.isQuitting = true;
+    autoUpdater.quitAndInstall();
+  });
   ipcMain.handle('profile:setIcon', (_, id) => setProfileIcon(id));
   ipcMain.handle('profile:getIcon', (_, id) => getProfileIcon(id));
   ipcMain.handle('profile:export', (_, id) => exportProfile(id));
@@ -674,6 +698,7 @@ function createWindow() {
   win = new BrowserWindow({
     width: 1000,
     height: 600,
+    show: false,
     frame: false,
     transparent: true,
     resizable: false,
@@ -683,6 +708,7 @@ function createWindow() {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
       nodeIntegration: false,
+      autoplayPolicy: 'no-user-gesture-required',
     },
   });
   win.loadFile('index.html');
@@ -709,6 +735,144 @@ app.on('second-instance', () => {
     win.focus();
   }
 });
+
+// ---------------------------------------------------------------- автообновление
+
+function setupAutoUpdate() {
+  // В режиме разработки (npm start) обновления не проверяем.
+  if (!app.isPackaged) return;
+
+  autoUpdater.autoDownload = true;
+  autoUpdater.autoInstallOnAppQuit = true;
+
+  autoUpdater.on('checking-for-update', () => send('update:status', { state: 'checking' }));
+  autoUpdater.on('update-available', (info) => send('update:status', { state: 'available', version: info.version }));
+  autoUpdater.on('update-not-available', () => send('update:status', { state: 'none' }));
+  autoUpdater.on('download-progress', (p) => send('update:status', { state: 'downloading', percent: Math.round(p.percent) }));
+  autoUpdater.on('update-downloaded', (info) => send('update:status', { state: 'ready', version: info.version }));
+  autoUpdater.on('error', (e) => send('update:status', { state: 'error', message: e.message }));
+
+  const check = () => autoUpdater.checkForUpdates().catch(() => {});
+  check();
+  setInterval(check, 60 * 60 * 1000);
+}
+
+// ---------------------------------------------------------------- автозапуск
+
+function applyAutostart() {
+  // В режиме разработки не трогаем: Windows запомнил бы путь к electron.exe.
+  if (!app.isPackaged) return;
+  app.setLoginItemSettings({
+    openAtLogin: !!settings.autostart,
+    args: ['--hidden'],
+  });
+}
+
+// ---------------------------------------------------------------- стартовая заставка
+
+const SPLASH_MIN_MS = 5000;
+const UPDATE_CHECK_TIMEOUT_MS = 60000;
+
+function createSplash() {
+  splash = new BrowserWindow({
+    width: 480,
+    height: 300,
+    frame: false,
+    resizable: false,
+    center: true,
+    backgroundColor: '#0e0e10',
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+    },
+  });
+  splash.loadFile('splash.html');
+  splash.on('closed', () => { splash = null; });
+}
+
+// Ждём итог проверки обновлений: нет обновлений, обновление скачано, ошибка или таймаут.
+function waitForUpdateResult() {
+  return new Promise((resolve) => {
+    const finish = (result) => {
+      autoUpdater.off('update-not-available', onNone);
+      autoUpdater.off('update-downloaded', onReady);
+      autoUpdater.off('error', onError);
+      clearTimeout(timer);
+      resolve(result);
+    };
+    const onNone = () => finish('none');
+    const onReady = () => finish('ready');
+    const onError = () => finish('error');
+    const timer = setTimeout(() => finish('timeout'), UPDATE_CHECK_TIMEOUT_MS);
+
+    autoUpdater.on('update-not-available', onNone);
+    autoUpdater.on('update-downloaded', onReady);
+    autoUpdater.on('error', onError);
+  });
+}
+
+function finishStartup() {
+  if (splash && !splash.isDestroyed()) splash.close();
+  splash = null;
+  if (!STARTED_HIDDEN) showWindow();
+}
+
+async function startup() {
+  // При автозапуске заставку не показываем, лаунчер должен сидеть в трее.
+  const withSplash = !STARTED_HIDDEN;
+  if (withSplash) createSplash();
+  const started = Date.now();
+
+  // Заставка держится минимум SPLASH_MIN_MS, даже если обновлений нет или они уже скачаны.
+  const waitMinimum = () => new Promise((resolve) => {
+    setTimeout(resolve, Math.max(0, SPLASH_MIN_MS - (Date.now() - started)));
+  });
+
+  let result = 'none';
+  if (app.isPackaged) {
+    result = await waitForUpdateResult();
+  }
+  if (withSplash) await waitMinimum();
+
+  if (result === 'ready') {
+    // Обновление уже скачано: ставим его после заставки.
+    app.isQuitting = true;
+    autoUpdater.quitAndInstall();
+    return;
+  }
+
+  if (withSplash) finishStartup();
+}
+
+// ---------------------------------------------------------------- настройки Minecraft
+
+const SPLASH_PACK = 'RmyatoSplash.zip';
+const SPLASH_ENTRY = `file/${SPLASH_PACK}`;
+
+// Перед запуском: убираем старую заставку-пак (если была) и ставим русский язык по умолчанию.
+function prepareOptions(profileDirPath) {
+  const optionsFile = path.join(profileDirPath, 'options.txt');
+  fs.rmSync(path.join(profileDirPath, 'resourcepacks', SPLASH_PACK), { force: true });
+
+  const lines = fs.existsSync(optionsFile) ? fs.readFileSync(optionsFile, 'utf8').split(/\r?\n/) : [];
+
+  const rpIdx = lines.findIndex((l) => l.startsWith('resourcePacks:'));
+  if (rpIdx >= 0) {
+    try {
+      const packs = JSON.parse(lines[rpIdx].slice('resourcePacks:'.length));
+      if (Array.isArray(packs)) {
+        lines[rpIdx] = `resourcePacks:${JSON.stringify(packs.filter((p) => p !== SPLASH_ENTRY))}`;
+      }
+    } catch {
+      // Битая строка: оставляем как есть
+    }
+  }
+
+  if (!lines.some((l) => l.startsWith('lang:'))) lines.push('lang:ru_ru');
+
+  fs.writeFileSync(optionsFile, lines.join('\n'), 'utf8');
+}
 
 // ---------------------------------------------------------------- фон, трей, горячая клавиша
 
@@ -753,6 +917,9 @@ app.whenReady().then(() => {
   startDiscord();
   setupTray();
   registerHotkey();
+  setupAutoUpdate();
+  applyAutostart();
+  startup();
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
