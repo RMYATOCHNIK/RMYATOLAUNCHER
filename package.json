@@ -1,7 +1,7 @@
 {
   "name": "rmyatolauncher",
   "productName": "RmyatoLauncher",
-  "version": "0.1.9",
+  "version": "1.9.1",
   "description": "RmyatoLauncher - Minecraft launcher with Ely.by support",
   "main": "main.js",
   "scripts": {
