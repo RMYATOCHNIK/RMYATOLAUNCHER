@@ -11,6 +11,7 @@
 <div class="app">
   <header class="titlebar">
     <div class="logo">RMYATO <span>LAUNCHER</span></div>
+    <div class="ny-text">С НОВЫМ 2027 ГОДОМ!</div>
     <div class="win-btns">
       <button id="btn-min" class="win-btn">—</button>
       <button id="btn-close" class="win-btn close">✕</button>
@@ -145,6 +146,7 @@
             <option value="purple">Фиолетовый</option>
             <option value="green">Зелёный</option>
             <option value="blue">Синий</option>
+            <option value="newyear">Новогодняя</option>
           </select>
           <label>Горячая клавиша (показать окно)</label>
           <input id="set-hotkey" placeholder="Ctrl+Alt+L">
@@ -215,6 +217,8 @@
     </div>
   </div>
 </div>
+
+<canvas id="snow"></canvas>
 
 <script src="node_modules/skinview3d/bundles/skinview3d.bundle.js"></script>
 <script src="renderer.js"></script>

@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, shell, safeStorage, dialog, Tray, Menu, globalShortcut } = require('electron');
+const { app, BrowserWindow, ipcMain, shell, safeStorage, dialog, Tray, Menu, globalShortcut, nativeImage } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
@@ -130,7 +130,7 @@ function loadSettings() {
     height: 530,
     offlineName: 'RmyatoUser',
     javaPath: '',
-    theme: 'purple',
+    theme: 'newyear',
     eulaAccepted: false,
     hotkey: 'Ctrl+Alt+L',
     autostart: false,
@@ -221,6 +221,10 @@ async function ensureInjector() {
 }
 
 async function getSkinDataUrl(name) {
+  const local = path.join(__dirname, 'rmyatochnikskin.png');
+  if (name && name.toLowerCase() === 'rmyatochnik' && fs.existsSync(local)) {
+    return `data:image/png;base64,${fs.readFileSync(local).toString('base64')}`;
+  }
   try {
     const r = await fetch(`${ELY_SKIN}/${encodeURIComponent(name)}.png`);
     if (!r.ok) return null;
@@ -888,15 +892,33 @@ function showWindow() {
   win.focus();
 }
 
+// Берём .ico, если его нет или он не читается, пробуем .png. Если нет ни того, ни другого, возвращаем null.
+function loadTrayIcon() {
+  for (const name of ['rmyatolauncher.ico', 'rmyatolauncher.png']) {
+    const img = nativeImage.createFromPath(path.join(__dirname, name));
+    if (!img.isEmpty()) return img;
+  }
+  return null;
+}
+
 function setupTray() {
-  tray = new Tray(path.join(__dirname, 'rmyatolauncher.ico'));
-  tray.setToolTip('RmyatoLauncher');
-  tray.setContextMenu(Menu.buildFromTemplate([
-    { label: 'Открыть', click: showWindow },
-    { type: 'separator' },
-    { label: 'Выход', click: () => { app.isQuitting = true; app.quit(); } },
-  ]));
-  tray.on('double-click', showWindow);
+  try {
+    const icon = loadTrayIcon();
+    if (!icon) {
+      console.error('[TRAY] Не найден rmyatolauncher.ico или rmyatolauncher.png в папке лаунчера. Значок в трее не создан.');
+      return;
+    }
+    tray = new Tray(icon);
+    tray.setToolTip('RmyatoLauncher');
+    tray.setContextMenu(Menu.buildFromTemplate([
+      { label: 'Открыть', click: showWindow },
+      { type: 'separator' },
+      { label: 'Выход', click: () => { app.isQuitting = true; app.quit(); } },
+    ]));
+    tray.on('double-click', showWindow);
+  } catch (e) {
+    console.error(`[TRAY] ${e.message}`);
+  }
 }
 
 function registerHotkey() {

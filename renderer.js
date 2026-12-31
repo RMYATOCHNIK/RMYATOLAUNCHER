@@ -273,7 +273,7 @@ function fillSettingsForm() {
   $('#set-height').value = settings.height;
   $('#set-nick').value = settings.offlineName;
   $('#set-java').value = settings.javaPath || '';
-  $('#set-theme').value = settings.theme || 'purple';
+  $('#set-theme').value = settings.theme || 'newyear';
   $('#set-hotkey').value = settings.hotkey || 'Ctrl+Alt+L';
   $('#set-autostart').checked = !!settings.autostart;
   $('#set-startsound').checked = settings.startSound !== false;
@@ -506,10 +506,53 @@ function setupAccount() {
   };
 }
 
+// ---------------------------------------------------------------- снег (новогодняя тема)
+
+function setupSnow() {
+  const canvas = document.getElementById('snow');
+  const ctx = canvas.getContext('2d');
+
+  const resize = () => {
+    canvas.width = window.innerWidth;
+    canvas.height = window.innerHeight;
+  };
+  resize();
+  window.addEventListener('resize', resize);
+
+  const flakes = Array.from({ length: 80 }, () => ({
+    x: Math.random() * canvas.width,
+    y: Math.random() * canvas.height,
+    r: 1 + Math.random() * 2.5,
+    speed: 0.5 + Math.random() * 1.2,
+    phase: Math.random() * Math.PI * 2,
+  }));
+
+  const frame = () => {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    if (document.documentElement.dataset.theme === 'newyear') {
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
+      for (const f of flakes) {
+        f.phase += 0.01;
+        f.y += f.speed;
+        f.x += Math.sin(f.phase) * 0.6;
+        if (f.y > canvas.height) {
+          f.y = -5;
+          f.x = Math.random() * canvas.width;
+        }
+        ctx.beginPath();
+        ctx.arc(f.x, f.y, f.r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    requestAnimationFrame(frame);
+  };
+  frame();
+}
+
 // ---------------------------------------------------------------- тема и соглашение
 
 function applyTheme(theme) {
-  document.documentElement.dataset.theme = theme || 'purple';
+  document.documentElement.dataset.theme = theme || 'newyear';
 }
 
 // readOnly = true: открыто из настроек, просто читаем, без принятия и выхода.
@@ -585,8 +628,7 @@ async function setupNews() {
 // ---------------------------------------------------------------- звук запуска
 
 async function playStartSound() {
-  const info = await api.invoke('app:info');
-  if (info.startedHidden || settings.startSound === false) return;
+  if (settings.startSound === false) return;
   await new Audio('start.mp3').play();
 }
 
@@ -646,6 +688,7 @@ async function init() {
   safe('account-ui', setupAccount);
   safe('eula', setupEula);
   safe('updates', setupUpdates);
+  safe('snow', setupSnow);
   setupNews().catch(reportError);
   playStartSound().catch((e) => appendLog(`[SOUND] ${e.message}`));
 
